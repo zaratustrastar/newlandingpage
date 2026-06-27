@@ -1,0 +1,1695 @@
+From 8c95937f259b9184d2ab86b99610cefc4aad357a Mon Sep 17 00:00:00 2001
+From: integration <design@local>
+Date: Sat, 27 Jun 2026 23:23:09 +0000
+Subject: [PATCH] redesign: integrate HUD landing into React home page
+
+- Convert approved standalone prototype to TSX (home.tsx)
+- Move design styles into index.css (scoped under .pmfi-landing), add Archivo + JetBrains Mono @import
+- Canvas grid + spread scope + live vault stats as React components/useEffect hooks
+- Reuse existing @assets/pmfi-logo.png (no base64)
+- Product corrections: OpLend (allowlisted token collateral, options-based, no oracle-LTV; removed 62% LTV), x402 endpoint /api/x402/spread-intelligence @ 0.05 USDC, no hardcoded APR (live-only), accurate async redemption copy, illustrative scope label
+- Telegram -> Discord
+---
+ website-docs/client/src/index.css      |  330 +++++++
+ website-docs/client/src/pages/home.tsx | 1188 ++++++++++++------------
+ 2 files changed, 908 insertions(+), 610 deletions(-)
+
+diff --git a/website-docs/client/src/index.css b/website-docs/client/src/index.css
+index 9f48f7b..8e57194 100644
+--- a/website-docs/client/src/index.css
++++ b/website-docs/client/src/index.css
+@@ -1,3 +1,4 @@
++@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+ @import "tailwindcss";
+ @import "tw-animate-css";
+ 
+@@ -347,3 +348,332 @@
+   padding: 0 !important;
+   color: inherit !important;
+ }
++
++/* ============================================================
++   PMFI landing page (redesign/pmfi-landing-integration)
++   All rules scoped under .pmfi-landing to avoid collisions with
++   Tailwind utilities and shadcn component classes (.card/.btn/.badge…).
++   ============================================================ */
++
++.pmfi-landing {
++  --bg: #060A14;
++  --bg-raise: #0A1020;
++  --panel: rgba(12, 18, 34, 0.66);
++  --ink: #EAEFFA;
++  --ink-2: #AEBBD4;
++  --pm-muted: #5E6E8C;
++  --muted-2: #43506B;
++  --line: rgba(120, 142, 184, 0.16);
++  --line-2: rgba(120, 142, 184, 0.30);
++  --edge: #54E6AE;
++  --edge-dim: rgba(84, 230, 174, 0.14);
++  --amber: #E8B25A;
++  --ice: #7FB4FF;
++  --danger: #E06A6A;
++  --pm-radius: 10px;
++  --pm-maxw: 1240px;
++
++  position: relative;
++  min-height: 100vh;
++  width: 100%;
++  overflow-x: hidden;
++  background: var(--bg);
++  color: var(--ink);
++  font-family: 'Archivo', system-ui, -apple-system, sans-serif;
++  line-height: 1.5;
++  -webkit-font-smoothing: antialiased;
++}
++
++.pmfi-landing *,
++.pmfi-landing *::before,
++.pmfi-landing *::after { box-sizing: border-box; }
++
++/* ambient perspective grid + glow */
++.pmfi-grid-bg {
++  position: fixed; inset: 0; width: 100vw; height: 100vh;
++  z-index: 0; pointer-events: none; opacity: 0.5;
++}
++.pmfi-glow {
++  position: fixed; z-index: 0; pointer-events: none;
++  width: 60vw; height: 60vw; max-width: 760px; max-height: 760px; border-radius: 50%;
++  background: radial-gradient(circle, rgba(84, 230, 174, 0.10), transparent 62%);
++  top: -14vw; left: 46%; transform: translateX(-50%); filter: blur(8px);
++}
++
++.pmfi-landing .wrap {
++  position: relative; z-index: 2;
++  max-width: var(--pm-maxw); margin: 0 auto; padding: 0 24px;
++}
++
++/* type system */
++.pmfi-landing .display {
++  font-weight: 900; text-transform: uppercase; letter-spacing: -0.02em;
++  line-height: 0.92; font-stretch: 125%;
++}
++.pmfi-landing .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
++.pmfi-landing .label {
++  font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 500;
++  text-transform: uppercase; letter-spacing: 0.22em; color: var(--pm-muted);
++}
++.pmfi-landing .eyebrow {
++  font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;
++  text-transform: uppercase; letter-spacing: 0.28em; color: var(--edge);
++}
++
++/* top bar */
++.pmfi-landing .pm-header {
++  position: sticky; top: 0; z-index: 50;
++  backdrop-filter: blur(10px);
++  background: linear-gradient(to bottom, rgba(6, 10, 20, 0.92), rgba(6, 10, 20, 0.6));
++  border-bottom: 1px solid var(--line);
++}
++.pmfi-landing .bar { display: flex; align-items: center; justify-content: space-between; height: 62px; }
++.pmfi-landing .brand { display: flex; align-items: center; gap: 12px; }
++.pmfi-landing .brand-mark {
++  width: 30px; height: 30px; border: 1px solid var(--line-2); border-radius: 50%;
++  object-fit: cover; flex: none; display: block; background: var(--bg-raise);
++}
++.pmfi-landing .brand-name { font-weight: 900; letter-spacing: 0.04em; font-size: 18px; font-stretch: 125%; }
++.pmfi-landing .brand .tag { display: none; }
++@media (min-width: 760px) {
++  .pmfi-landing .brand .tag {
++    display: inline; color: var(--pm-muted); font-family: 'JetBrains Mono', monospace;
++    font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase;
++    border-left: 1px solid var(--line); padding-left: 12px; margin-left: 2px;
++  }
++}
++.pmfi-landing nav.top { display: flex; align-items: center; gap: 8px; }
++.pmfi-landing nav.top a.txt { display: none; }
++@media (min-width: 880px) {
++  .pmfi-landing nav.top a.txt {
++    display: inline; font-family: 'JetBrains Mono', monospace; font-size: 11px;
++    text-transform: uppercase; letter-spacing: 0.16em; color: var(--ink-2);
++    padding: 8px 12px; transition: color .2s;
++  }
++  .pmfi-landing nav.top a.txt:hover { color: var(--ink); }
++}
++.pmfi-landing .btn {
++  font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;
++  text-transform: uppercase; letter-spacing: 0.18em;
++  padding: 9px 16px; border-radius: 6px; border: 1px solid var(--line-2); color: var(--ink);
++  background: transparent; cursor: pointer; text-decoration: none;
++  display: inline-flex; align-items: center; gap: 8px; transition: all .22s ease; white-space: nowrap;
++}
++.pmfi-landing .btn:hover { border-color: var(--edge); color: var(--edge); box-shadow: 0 0 0 1px rgba(84, 230, 174, 0.25); }
++.pmfi-landing .btn.solid { background: var(--edge); color: #04130D; border-color: var(--edge); }
++.pmfi-landing .btn.solid:hover { background: #6cf0bd; box-shadow: 0 8px 30px rgba(84, 230, 174, 0.28); }
++.pmfi-landing .btn:focus-visible { outline: 2px solid var(--edge); outline-offset: 2px; }
++
++/* hero */
++.pmfi-landing .hero { padding: 54px 0 30px; }
++.pmfi-landing .hero-grid { display: grid; grid-template-columns: 1fr; gap: 30px; }
++@media (min-width: 980px) {
++  .pmfi-landing .hero-grid { grid-template-columns: 1.08fr 0.92fr; gap: 44px; align-items: stretch; }
++}
++.pmfi-landing .hero h1 { font-size: clamp(40px, 7.2vw, 84px); margin: 18px 0 0; }
++.pmfi-landing .hero h1 .alt { color: var(--edge); display: block; }
++.pmfi-landing .hero .lede {
++  margin-top: 22px; max-width: 34ch; color: var(--ink-2);
++  font-size: clamp(15px, 1.9vw, 19px); font-weight: 500; letter-spacing: 0.005em; text-transform: none;
++}
++.pmfi-landing .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
++.pmfi-landing .cta-row .btn { font-size: 12px; padding: 13px 22px; }
++
++/* live stat strip */
++.pmfi-landing .stat-strip {
++  margin-top: 34px; border: 1px solid var(--line); border-radius: var(--pm-radius);
++  background: var(--panel); display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden;
++}
++.pmfi-landing .stat { padding: 16px 18px; border-right: 1px solid var(--line); }
++.pmfi-landing .stat:last-child { border-right: none; }
++.pmfi-landing .stat .v {
++  font-size: clamp(24px, 3.4vw, 34px); font-weight: 800; letter-spacing: -0.02em;
++  font-stretch: 115%; line-height: 1;
++}
++.pmfi-landing .stat .v .sub {
++  display: block; font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 0.16em;
++  color: var(--pm-muted); font-weight: 500; margin-top: 7px;
++}
++.pmfi-landing .stat .l { margin-bottom: 11px; }
++.pmfi-landing .pulse {
++  display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--edge);
++  margin-left: 8px; box-shadow: 0 0 10px var(--edge); animation: pmfi-pulse 2.2s infinite;
++}
++@keyframes pmfi-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
++
++/* signature: $1.00 spread gauge */
++.pmfi-landing .scope {
++  border: 1px solid var(--line); border-radius: var(--pm-radius); background: var(--panel);
++  padding: 18px; display: flex; flex-direction: column; min-height: 430px; position: relative; overflow: hidden;
++}
++.pmfi-landing .scope::after {
++  content: ""; position: absolute; inset: 0; pointer-events: none;
++  background: radial-gradient(circle at 70% 8%, rgba(84, 230, 174, 0.10), transparent 55%);
++}
++.pmfi-landing .scope-head { display: flex; justify-content: space-between; align-items: center; position: relative; z-index: 2; }
++.pmfi-landing .scope-head .live {
++  display: flex; align-items: center; gap: 7px; font-family: 'JetBrains Mono', monospace;
++  font-size: 10px; letter-spacing: 0.2em; color: var(--amber);
++}
++.pmfi-landing .scope-body { display: grid; grid-template-columns: 78px 1fr; gap: 18px; flex: 1; margin-top: 18px; position: relative; z-index: 2; }
++
++.pmfi-landing .gauge { position: relative; display: flex; flex-direction: column; min-height: 330px; }
++.pmfi-landing .dollar-line { position: relative; height: 14px; border-top: 1px solid var(--line-2); margin-left: 14px; display: flex; justify-content: flex-end; }
++.pmfi-landing .dollar-line span {
++  font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--pm-muted); letter-spacing: 0.1em;
++  transform: translateY(-7px); background: var(--bg-raise); padding: 0 4px;
++}
++.pmfi-landing .track { position: relative; flex: 1; margin: 0 0 8px 14px; border-left: 1px solid var(--line); }
++.pmfi-landing .seg {
++  position: absolute; left: 6px; right: 0; border-radius: 3px; overflow: hidden;
++  transition: top .9s cubic-bezier(.22, 1, .36, 1), height .9s cubic-bezier(.22, 1, .36, 1);
++}
++.pmfi-landing .seg .leg-l {
++  position: absolute; top: 5px; left: 8px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px;
++  letter-spacing: 0.12em; color: rgba(6, 10, 20, 0.85); font-weight: 700;
++}
++.pmfi-landing .leg-yes { background: linear-gradient(180deg, #92A9CE, #6E84AC); }
++.pmfi-landing .leg-no { background: linear-gradient(180deg, #6E84AC, #54688E); }
++.pmfi-landing .edge-zone { background: var(--edge-dim); border: 1px dashed rgba(84, 230, 174, 0.55); display: flex; align-items: center; justify-content: center; }
++.pmfi-landing .edge-zone span {
++  font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--edge);
++  letter-spacing: 0.08em; font-weight: 600; text-align: center; line-height: 1.25;
++}
++
++.pmfi-landing .readout { display: flex; flex-direction: column; gap: 10px; }
++.pmfi-landing .pair-name { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--ink); letter-spacing: 0.02em; line-height: 1.35; min-height: 30px; font-weight: 500; }
++.pmfi-landing .venue { border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; background: rgba(8, 12, 24, 0.55); }
++.pmfi-landing .venue .top { display: flex; justify-content: space-between; align-items: center; }
++.pmfi-landing .venue .vn { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; letter-spacing: 0.18em; color: var(--pm-muted); }
++.pmfi-landing .venue .side { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; letter-spacing: 0.12em; padding: 1px 6px; border-radius: 3px; }
++.pmfi-landing .side.yes { color: var(--ice); border: 1px solid rgba(127, 180, 255, 0.4); }
++.pmfi-landing .side.no { color: var(--amber); border: 1px solid rgba(232, 178, 90, 0.4); }
++.pmfi-landing .venue .px { font-family: 'JetBrains Mono', monospace; font-size: 18px; font-weight: 600; color: var(--ink); margin-top: 5px; }
++.pmfi-landing .venue .px small { font-size: 10px; color: var(--pm-muted); font-weight: 400; margin-left: 6px; letter-spacing: 0.05em; }
++.pmfi-landing .capture { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 11px; margin-top: 2px; }
++.pmfi-landing .capture .clab { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; letter-spacing: 0.2em; color: var(--pm-muted); }
++.pmfi-landing .capture .cval { font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 700; color: var(--edge); }
++
++/* section frame */
++.pmfi-landing section.block { padding: 46px 0; }
++.pmfi-landing .sec-head { display: flex; flex-direction: column; gap: 14px; margin-bottom: 30px; }
++.pmfi-landing .sec-head h2 { font-size: clamp(26px, 4.4vw, 46px); }
++.pmfi-landing .sec-head p { color: var(--ink-2); max-width: 62ch; text-transform: none; font-weight: 500; font-size: 15px; }
++
++/* flow steps */
++.pmfi-landing .flow { display: grid; grid-template-columns: 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--pm-radius); overflow: hidden; }
++@media (min-width: 760px) { .pmfi-landing .flow { grid-template-columns: repeat(4, 1fr); } }
++.pmfi-landing .step { background: var(--bg-raise); padding: 22px 20px; position: relative; transition: background .25s; }
++.pmfi-landing .step:hover { background: #0d1426; }
++.pmfi-landing .step .n { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--edge); letter-spacing: 0.2em; font-weight: 600; }
++.pmfi-landing .step h3 { font-size: 19px; margin: 16px 0 8px; letter-spacing: -0.01em; text-transform: none; font-weight: 700; }
++.pmfi-landing .step p { color: var(--pm-muted); font-size: 13.5px; text-transform: none; font-weight: 500; line-height: 1.55; }
++.pmfi-landing .step .arrow { display: none; }
++@media (min-width: 760px) {
++  .pmfi-landing .step:not(:last-child) .arrow {
++    display: block; position: absolute; right: -9px; top: 50%; transform: translateY(-50%);
++    z-index: 3; color: var(--muted-2); font-family: monospace; background: var(--bg); padding: 2px;
++  }
++}
++
++.pmfi-landing .source-note { margin-top: 14px; border: 1px solid var(--line); border-left: 2px solid var(--edge); border-radius: 8px; padding: 18px 20px; background: rgba(84, 230, 174, 0.03); }
++.pmfi-landing .source-note h4 { font-size: 15px; text-transform: none; font-weight: 700; letter-spacing: 0; margin-bottom: 7px; }
++.pmfi-landing .source-note p { color: var(--ink-2); font-size: 14px; text-transform: none; font-weight: 500; }
++
++/* products */
++.pmfi-landing .products { display: grid; grid-template-columns: 1fr; gap: 16px; }
++@media (min-width: 900px) { .pmfi-landing .products { grid-template-columns: repeat(3, 1fr); } }
++.pmfi-landing .card {
++  border: 1px solid var(--line); border-radius: var(--pm-radius); background: var(--panel);
++  padding: 22px; display: flex; flex-direction: column; position: relative; overflow: hidden;
++  transition: border-color .25s, transform .25s;
++}
++.pmfi-landing .card:hover { border-color: var(--line-2); transform: translateY(-3px); }
++.pmfi-landing .card .tick { position: absolute; top: 0; left: 0; width: 34px; height: 3px; }
++.pmfi-landing .card.vault .tick { background: var(--edge); }
++.pmfi-landing .card.lend .tick { background: var(--amber); }
++.pmfi-landing .card.x402 .tick { background: var(--ice); }
++.pmfi-landing .card .kicker { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; margin-bottom: 14px; }
++.pmfi-landing .card.vault .kicker { color: var(--edge); }
++.pmfi-landing .card.lend .kicker { color: var(--amber); }
++.pmfi-landing .card.x402 .kicker { color: var(--ice); }
++.pmfi-landing .card h3 { font-size: 23px; letter-spacing: -0.01em; text-transform: none; font-weight: 800; line-height: 1.1; }
++.pmfi-landing .card .desc { color: var(--ink-2); font-size: 14px; margin-top: 12px; text-transform: none; font-weight: 500; line-height: 1.6; flex: 1; }
++.pmfi-landing .card ul { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
++.pmfi-landing .card li { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--pm-muted); letter-spacing: 0.02em; display: flex; gap: 9px; align-items: flex-start; line-height: 1.4; }
++.pmfi-landing .card li::before { content: ""; width: 5px; height: 5px; border-radius: 50%; margin-top: 5px; flex: none; }
++.pmfi-landing .card.vault li::before { background: var(--edge); }
++.pmfi-landing .card.lend li::before { background: var(--amber); }
++.pmfi-landing .card.x402 li::before { background: var(--ice); }
++.pmfi-landing .card .artifact { margin-top: 18px; border: 1px solid var(--line); border-radius: 8px; padding: 13px; background: rgba(6, 10, 20, 0.6); font-family: 'JetBrains Mono', monospace; font-size: 11px; }
++.pmfi-landing .card-cta { margin-top: 18px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 16px; }
++.pmfi-landing .card-cta a { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; gap: 8px; transition: gap .2s, color .2s; }
++.pmfi-landing .card.vault .card-cta a:hover { color: var(--edge); gap: 12px; }
++.pmfi-landing .card.lend .card-cta a:hover { color: var(--amber); gap: 12px; }
++.pmfi-landing .card.x402 .card-cta a:hover { color: var(--ice); gap: 12px; }
++.pmfi-landing .badge { font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 0.16em; padding: 3px 8px; border-radius: 4px; border: 1px solid var(--line); color: var(--pm-muted); text-transform: uppercase; }
++
++/* mini artifacts */
++.pmfi-landing .spec-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
++.pmfi-landing .spec-row:last-child { border-bottom: none; }
++.pmfi-landing .spec-row .k { color: var(--pm-muted); letter-spacing: 0.06em; }
++.pmfi-landing .spec-row .val { color: var(--amber); text-align: right; }
++.pmfi-landing .http402 { color: var(--pm-muted); line-height: 1.7; }
++.pmfi-landing .http402 b { color: var(--ice); font-weight: 600; }
++.pmfi-landing .http402 .g { color: var(--edge); }
++.pmfi-landing .yn-mini { display: flex; gap: 8px; }
++.pmfi-landing .yn-mini div { flex: 1; border: 1px solid var(--line); border-radius: 6px; padding: 8px; text-align: center; }
++.pmfi-landing .yn-mini .lbl { font-size: 8.5px; letter-spacing: 0.14em; color: var(--pm-muted); }
++.pmfi-landing .yn-mini .val { font-size: 14px; color: var(--ink); margin-top: 3px; font-weight: 600; }
++.pmfi-landing .yn-sum { text-align: center; margin-top: 9px; font-size: 10px; color: var(--edge); letter-spacing: 0.08em; }
++
++/* manual vs vault */
++.pmfi-landing .versus { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: stretch; }
++@media (min-width: 820px) { .pmfi-landing .versus { grid-template-columns: 1fr auto 1fr; } }
++.pmfi-landing .vbox { border: 1px solid var(--line); border-radius: var(--pm-radius); padding: 24px; background: var(--panel); }
++.pmfi-landing .vbox.weak { opacity: 0.78; background: rgba(6, 10, 20, 0.4); }
++.pmfi-landing .vbox .vh { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
++.pmfi-landing .vbox .vt { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; }
++.pmfi-landing .vbox.weak .vt { color: var(--pm-muted); }
++.pmfi-landing .vbox.strong .vt { color: var(--edge); }
++.pmfi-landing .dot { width: 8px; height: 8px; border-radius: 50%; }
++.pmfi-landing .dot.r { background: var(--muted-2); }
++.pmfi-landing .dot.g { background: var(--edge); box-shadow: 0 0 10px var(--edge); }
++.pmfi-landing .vbox ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 13px; }
++.pmfi-landing .vbox li { display: flex; gap: 11px; font-size: 14px; text-transform: none; font-weight: 500; line-height: 1.4; }
++.pmfi-landing .vbox.weak li { color: var(--pm-muted); }
++.pmfi-landing .vbox.strong li { color: var(--ink-2); }
++.pmfi-landing .vbox li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; margin-top: 7px; flex: none; }
++.pmfi-landing .vbox.weak li::before { background: var(--muted-2); }
++.pmfi-landing .vbox.strong li::before { background: var(--edge); }
++.pmfi-landing .vmid { display: none; }
++@media (min-width: 820px) {
++  .pmfi-landing .vmid { display: grid; place-items: center; font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.2em; color: var(--pm-muted); writing-mode: vertical-rl; text-orientation: mixed; }
++}
++
++/* closing */
++.pmfi-landing .closing { text-align: center; padding: 70px 0 30px; }
++.pmfi-landing .closing h2 { font-size: clamp(30px, 5.6vw, 62px); }
++.pmfi-landing .closing .lede { color: var(--ink-2); margin: 18px auto 0; max-width: 44ch; text-transform: none; font-weight: 500; font-size: 16px; }
++.pmfi-landing .closing .cta-row { justify-content: center; }
++
++.pmfi-landing .risk { border: 1px solid var(--line); border-radius: var(--pm-radius); padding: 22px 24px; background: rgba(224, 106, 106, 0.03); margin-top: 30px; }
++.pmfi-landing .risk .label { color: var(--danger); }
++.pmfi-landing .risk p { color: var(--pm-muted); font-size: 13px; text-transform: none; font-weight: 500; margin-top: 10px; max-width: 80ch; line-height: 1.6; }
++
++.pmfi-landing .pm-footer { border-top: 1px solid var(--line); margin-top: 50px; padding: 34px 0 50px; }
++.pmfi-landing .foot { display: flex; flex-direction: column; gap: 20px; justify-content: space-between; align-items: flex-start; }
++@media (min-width: 760px) { .pmfi-landing .foot { flex-direction: row; align-items: center; } }
++.pmfi-landing .foot .links { display: flex; flex-wrap: wrap; gap: 8px 22px; }
++.pmfi-landing .foot a { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--pm-muted); text-decoration: none; transition: color .2s; }
++.pmfi-landing .foot a:hover { color: var(--ink); }
++.pmfi-landing .foot .copy { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: var(--muted-2); }
++
++.pmfi-landing a:focus-visible,
++.pmfi-landing button:focus-visible { outline: 2px solid var(--edge); outline-offset: 3px; }
++
++@media (prefers-reduced-motion: reduce) {
++  .pmfi-landing *,
++  .pmfi-grid-bg { animation: none !important; transition: none !important; }
++}
++
+diff --git a/website-docs/client/src/pages/home.tsx b/website-docs/client/src/pages/home.tsx
+index a39e4d2..8fd8d99 100644
+--- a/website-docs/client/src/pages/home.tsx
++++ b/website-docs/client/src/pages/home.tsx
+@@ -1,8 +1,29 @@
+-import { useEffect, useMemo, useState } from "react";
++import { useEffect, useRef, useState } from "react";
+ 
+-import deepNavyTexture from "@assets/deep_navy_subtle_grain_texture.png";
+ import pmfiLogo from "@assets/pmfi-logo.png";
+ 
++/* ------------------------------------------------------------------ *
++ * External links (preserved from the original site, Telegram swapped
++ * for Discord per the approved prototype).
++ * ------------------------------------------------------------------ */
++const LINKS = {
++  app: "https://app.pmfi.cc",
++  oplend: "https://oplend.pmfi.cc",
++  docs: "https://docs.pmfi.cc",
++  discord: "https://discord.gg/yFBUUcNpP",
++  farcaster: "https://farcaster.xyz/pmfi",
++  x: "https://x.com/pmfi_cc",
++} as const;
++
++/* Vault accounting endpoints (same origin/paths the production app uses). */
++const NAV_URL = "https://app.pmfi.cc/api/arb-vault/nav";
++const POSITIONS_URL = "https://app.pmfi.cc/api/arb-vault/positions";
++
++/* ------------------------------------------------------------------ *
++ * Live vault stats (TVL, optional est. APR, open pairs).
++ * Converted from the original inline fetch into a useEffect hook.
++ * Values degrade to "—" if the request fails or is blocked by CORS.
++ * ------------------------------------------------------------------ */
+ type NavMetrics = {
+   total_assets_usdc?: number | string;
+   tvl?: number | string;
+@@ -15,168 +36,21 @@ type NavMetrics = {
+   open_positions_count?: number | string;
+ };
+ 
+-type VaultPosition = {
+-  pair_id?: string;
+-  market_slug?: string;
+-  title?: string;
+-  poly_side?: string;
+-  kalshi_side?: string;
+-  shares?: number | string;
+-  poly_shares?: number | string;
+-  kalshi_contracts?: number | string;
+-  poly_entry_price?: number | string;
+-  kalshi_entry_price?: number | string;
+-  poly_price?: number | string;
+-  kalshi_price?: number | string;
+-  apr?: number | string;
+-  edge?: number | string;
+-  profitability?: number | string;
+-  expiry_ts?: number | string;
+-  opened_at?: number | string;
+-  opened_ts?: number | string;
+-  expiry?: number | string;
+-  expiration?: number | string;
+-  status?: string;
+-};
+-
+-type ActivityState = {
+-  metrics: NavMetrics | null;
+-  positions: VaultPosition[];
++type VaultStats = {
++  tvl: string | null;
++  apr: string | null;
++  openPairs: string | null;
+   offline: boolean;
+ };
+ 
+-const XIcon = ({ className }: { className?: string }) => (
+-  <svg role="img" viewBox="0 0 24 24" fill="currentColor" className={className}>
+-    <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" />
+-  </svg>
+-);
+-
+-const FarcasterIcon = ({ className }: { className?: string }) => (
+-  <svg role="img" viewBox="0 0 24 24" fill="currentColor" className={className}>
+-    <path d="M4 6H20V8H18V18H20V20H14V12C14 10.8954 13.1046 10 12 10C10.8954 10 10 10.8954 10 12V20H4V18H6V8H4V6Z" />
+-  </svg>
+-);
+-
+-const DocsIcon = ({ className }: { className?: string }) => (
+-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" className={className}>
+-    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+-    <path d="M14 2v6h6" />
+-    <path d="M16 13H8" />
+-    <path d="M16 17H8" />
+-    <path d="M10 9H8" />
+-  </svg>
+-);
+-
+-function Nav() {
+-  return (
+-    <nav className="fixed top-0 z-50 flex w-full items-center justify-between py-6 pl-6 pr-4 text-foreground md:pl-12 md:pr-7">
+-      <div />
+-        <div className="flex items-center gap-5 text-sm tracking-wide">
+-          <a
+-            href="https://t.me/pmfiers"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-            className="transition-colors hover:text-primary/70"
+-            aria-label="Telegram"
+-            data-testid="link-telegram"
+-          >
+-            <svg
+-              role="img"
+-              viewBox="0 0 24 24"
+-              fill="currentColor"
+-              className="h-[18px] w-[18px]"
+-              aria-hidden="true"
+-            >
+-              <path d="M21.944 4.667c.194-1.24-.864-1.739-1.872-1.347L2.659 10.032c-1.188.463-1.175 1.107-.203 1.405l4.47 1.395L17.27 6.305c.489-.297.936-.137.569.192l-8.38 7.565h-.002l.002.001-.309 4.61c.452 0 .652-.207.906-.452l2.174-2.114 4.523 3.34c.834.46 1.433.224 1.64-.773l2.97-13.997Z" />
+-            </svg>
+-          </a>
+-
+-          <a
+-            href="https://farcaster.xyz/pmfi"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-            className="transition-colors hover:text-primary/70"
+-            aria-label="Farcaster"
+-            data-testid="link-farcaster"
+-          >
+-            <svg
+-              role="img"
+-              viewBox="0 0 24 24"
+-              fill="currentColor"
+-              className="h-[18px] w-[18px]"
+-              aria-hidden="true"
+-            >
+-              <path d="M4 6H20V8H18V18H20V20H14V12C14 10.8954 13.1046 10 12 10C10.8954 10 10 10.8954 10 12V20H4V18H6V8H4V6Z" />
+-            </svg>
+-          </a>
+-
+-          <a
+-            href="https://x.com/pmfi_cc"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-            className="transition-colors hover:text-primary/70"
+-            aria-label="X"
+-            data-testid="link-twitter"
+-          >
+-            <svg
+-              role="img"
+-              viewBox="0 0 24 24"
+-              fill="currentColor"
+-              className="h-[16px] w-[16px]"
+-              aria-hidden="true"
+-            >
+-              <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" />
+-            </svg>
+-          </a>
+-
+-          <a
+-            href="https://docs.pmfi.cc"
+-            className="transition-colors hover:text-primary/70"
+-            aria-label="Documentation"
+-            data-testid="link-docs"
+-          >
+-            <svg
+-              viewBox="0 0 24 24"
+-              fill="none"
+-              stroke="currentColor"
+-              strokeWidth="2"
+-              strokeLinecap="round"
+-              strokeLinejoin="round"
+-              className="h-[18px] w-[18px]"
+-              aria-hidden="true"
+-            >
+-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+-              <path d="M14 2v6h6" />
+-              <path d="M16 13H8" />
+-              <path d="M16 17H8" />
+-              <path d="M10 9H8" />
+-            </svg>
+-          </a>
+-
+-          <a
+-            href="https://app.pmfi.cc/#"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-            className="rounded-md border border-primary/15 bg-primary/[0.025] px-4 py-2 font-mono text-[10px] uppercase tracking-[0.22em] text-primary/55 transition-all duration-300 hover:border-primary/35 hover:bg-primary/[0.05] hover:text-primary"
+-            aria-label="Launch PMFI app"
+-            data-testid="button-launch-app-top"
+-          >
+-            Launch App
+-          </a>
+-        </div>
+-      </nav>
+-  );
+-}
+-
+ function toNumber(value: unknown): number | null {
+   const n = Number(value);
+   return Number.isFinite(n) ? n : null;
+ }
+ 
+-function formatUsd(value: unknown) {
++function formatUsd(value: unknown): string | null {
+   const n = toNumber(value);
+-  if (n === null) return "—";
+-
++  if (n === null) return null;
+   return new Intl.NumberFormat("en-US", {
+     style: "currency",
+     currency: "USD",
+@@ -184,573 +58,667 @@ function formatUsd(value: unknown) {
+   }).format(n);
+ }
+ 
+-function formatPct(value: unknown) {
+-  const n = toNumber(value);
+-  if (n === null) return "—";
+-  return `${n.toFixed(2)}%`;
+-}
+-
+-function normalizePrice(value: unknown): number | null {
+-  const n = toNumber(value);
+-  if (n === null) return null;
+-  return n > 1 ? n / 100 : n;
+-}
+-
+-function formatCents(value: unknown) {
+-  const p = normalizePrice(value);
+-  if (p === null) return "—";
+-  return `${(p * 100).toFixed(1)}¢`;
+-}
+-
+-function formatAmount(value: unknown) {
++/* APR may arrive as a fraction (0.12) or a percent (12); normalize and
++ * only surface it when the live source actually provides a finite value.
++ * Nothing here is hardcoded. */
++function formatApr(value: unknown): string | null {
+   const n = toNumber(value);
+-  if (n === null) return "—";
+-  return n.toFixed(1);
+-}
+-
+-function getPositionName(position: VaultPosition) {
+-  return (
+-    position.pair_id ||
+-    position.market_slug ||
+-    position.title ||
+-    "Captured arbitrage pair"
+-  );
+-}
+-
+-function getExpiry(position: VaultPosition) {
+-  const raw = position.expiry_ts ?? position.expiry ?? position.expiration;
+-  const n = toNumber(raw);
+-
+-  if (n !== null) {
+-    const ms = n > 10_000_000_000 ? n : n * 1000;
+-    const d = new Date(ms);
+-    if (!Number.isNaN(d.getTime())) {
+-      return d.toLocaleDateString("en-US", {
+-        month: "short",
+-        day: "numeric",
+-        year: "numeric",
+-      });
+-    }
+-  }
+-
+-  if (typeof raw === "string" && raw.trim()) return raw;
+-  return "Expiry pending";
+-}
+-
+-function getEdge(position: VaultPosition) {
+-  const explicit =
+-    toNumber(position.edge) ??
+-    toNumber(position.profitability) ??
+-    toNumber(position.apr);
+-
+-  if (explicit !== null) return explicit;
+-
+-  const poly = normalizePrice(position.poly_entry_price ?? position.poly_price);
+-  const kalshi = normalizePrice(position.kalshi_entry_price ?? position.kalshi_price);
+-
+-  if (poly !== null && kalshi !== null) {
+-    return (1 - (poly + kalshi)) * 100;
+-  }
+-
+-  return null;
+-}
+-
+-function getTimestampMs(value: unknown): number | null {
+-  const n = toNumber(value);
+-  if (n !== null) {
+-    return n > 10_000_000_000 ? n : n * 1000;
+-  }
+-
+-  if (typeof value === "string" && value.trim()) {
+-    const parsed = Date.parse(value);
+-    return Number.isNaN(parsed) ? null : parsed;
+-  }
+-
+-  return null;
+-}
+-
+-function getApr(position: VaultPosition) {
+-  const directApr = toNumber(position.apr);
+-
+-  if (directApr !== null && directApr !== 0) {
+-    return Math.abs(directApr) <= 1 ? directApr * 100 : directApr;
+-  }
+-
+-  const edgePct = getEdge(position);
+-  const expiryMs = getTimestampMs(
+-    position.expiry_ts ?? position.expiry ?? position.expiration,
+-  );
+-
+-  if (edgePct === null || expiryMs === null) {
+-    return directApr === 0 ? 0 : null;
+-  }
+-
+-  const openedMs =
+-    getTimestampMs(position.opened_at ?? position.opened_ts) ?? Date.now();
+-
+-  const days = Math.max((expiryMs - openedMs) / 86_400_000, 1);
+-
+-  return (edgePct * 365) / days;
+-}
+-
+-function formatApr(position: VaultPosition) {
+-  const apr = getApr(position);
+-  if (apr === null) return "— APR";
+-  return `${apr >= 0 ? "+" : ""}${apr.toFixed(1)}% APR`;
++  if (n === null || n === 0) return null;
++  const pct = Math.abs(n) <= 1 ? n * 100 : n;
++  return `${pct.toFixed(1)}%`;
+ }
+ 
+-function sortByBestAprOrEdge(a: VaultPosition, b: VaultPosition) {
+-  const av = getApr(a) ?? getEdge(a) ?? -999;
+-  const bv = getApr(b) ?? getEdge(b) ?? -999;
+-  return bv - av;
+-}
+-
+-async function fetchJson(url: string) {
+-  const response = await fetch(url, {
++async function fetchJson(url: string, signal: AbortSignal): Promise<unknown> {
++  const res = await fetch(url, {
+     cache: "no-store",
+     headers: { Accept: "application/json" },
++    signal,
+   });
+-
+-  if (!response.ok) {
+-    throw new Error(`${url} failed with ${response.status}`);
+-  }
+-
+-  return response.json();
++  if (!res.ok) throw new Error(`${url} -> ${res.status}`);
++  return res.json();
+ }
+ 
+-function normalizePositions(payload: unknown): VaultPosition[] {
+-  if (Array.isArray(payload)) return payload as VaultPosition[];
+-
++function normalizePositions(payload: unknown): unknown[] {
++  if (Array.isArray(payload)) return payload;
+   if (payload && typeof payload === "object") {
+     const obj = payload as Record<string, unknown>;
+-    const maybe =
+-      obj.positions ||
+-      obj.open_positions ||
+-      obj.data ||
+-      obj.results ||
+-      obj.items;
+-
+-    if (Array.isArray(maybe)) return maybe as VaultPosition[];
++    const maybe = obj.positions || obj.open_positions || obj.data || obj.results || obj.items;
++    if (Array.isArray(maybe)) return maybe;
+   }
+-
+   return [];
+ }
+ 
+-function useVaultActivity(): ActivityState {
+-  const [state, setState] = useState<ActivityState>({
+-    metrics: null,
+-    positions: [],
++function useVaultStats(): VaultStats {
++  const [stats, setStats] = useState<VaultStats>({
++    tvl: null,
++    apr: null,
++    openPairs: null,
+     offline: false,
+   });
+ 
+   useEffect(() => {
+     let cancelled = false;
++    const controller = new AbortController();
+ 
+     async function load() {
+       try {
+-        const [metricsPayload, positionsPayload] = await Promise.allSettled([
+-          fetchJson("https://app.pmfi.cc/api/arb-vault/nav"),
+-          fetchJson("https://app.pmfi.cc/api/arb-vault/positions"),
++        const [navResult, posResult] = await Promise.allSettled([
++          fetchJson(NAV_URL, controller.signal),
++          fetchJson(POSITIONS_URL, controller.signal),
+         ]);
+ 
+         const metrics =
+-          metricsPayload.status === "fulfilled"
+-            ? (metricsPayload.value as NavMetrics)
+-            : null;
+-
++          navResult.status === "fulfilled" ? (navResult.value as NavMetrics) : null;
+         const positions =
+-          positionsPayload.status === "fulfilled"
+-            ? normalizePositions(positionsPayload.value)
+-            : [];
++          posResult.status === "fulfilled" ? normalizePositions(posResult.value) : [];
+ 
+-        const openPositions = positions.filter((p) => {
+-          const status = String(p.status || "open").toLowerCase();
+-          return !["settled", "closed", "cancelled", "canceled"].includes(status);
+-        });
++        const openPairs =
++          toNumber(metrics?.open_pairs) ??
++          toNumber(metrics?.open_pair_count) ??
++          toNumber(metrics?.open_position_count) ??
++          toNumber(metrics?.open_positions_count) ??
++          (positions.length || null);
+ 
+         if (!cancelled) {
+-          setState({
+-            metrics,
+-            positions: openPositions.sort(sortByBestAprOrEdge),
+-            offline: metricsPayload.status === "rejected",
++          setStats({
++            tvl: formatUsd(metrics?.total_assets_usdc ?? metrics?.tvl ?? metrics?.nav),
++            apr: formatApr(metrics?.apr ?? metrics?.apy),
++            openPairs: openPairs !== null ? String(openPairs) : null,
++            offline: navResult.status === "rejected",
+           });
+         }
+       } catch {
+-        if (!cancelled) {
+-          setState((current) => ({ ...current, offline: true }));
+-        }
++        if (!cancelled) setStats((s) => ({ ...s, offline: true }));
+       }
+     }
+ 
+     load();
+     const interval = window.setInterval(load, 60_000);
+-
+     return () => {
+       cancelled = true;
++      controller.abort();
+       window.clearInterval(interval);
+     };
+   }, []);
+ 
+-  return state;
++  return stats;
++}
++
++function prefersReducedMotion(): boolean {
++  return (
++    typeof window !== "undefined" &&
++    window.matchMedia("(prefers-reduced-motion: reduce)").matches
++  );
+ }
+ 
+-const steps = [
++/* ------------------------------------------------------------------ *
++ * Ambient perspective wireframe (canvas). Converted from inline JS.
++ * ------------------------------------------------------------------ */
++function WireGrid() {
++  const canvasRef = useRef<HTMLCanvasElement | null>(null);
++
++  useEffect(() => {
++    const canvas = canvasRef.current;
++    if (!canvas) return;
++    const ctx = canvas.getContext("2d");
++    if (!ctx) return;
++
++    const reduce = prefersReducedMotion();
++    let raf = 0;
++    let t = 0;
++
++    const size = () => {
++      canvas.width = window.innerWidth;
++      canvas.height = window.innerHeight;
++    };
++
++    const draw = () => {
++      ctx.clearRect(0, 0, canvas.width, canvas.height);
++      ctx.strokeStyle = "rgba(120,142,184,0.16)";
++      ctx.lineWidth = 0.5;
++      const cx = canvas.width / 2;
++      const cy = canvas.height * 0.34;
++      const n = 22;
++      for (let i = 0; i <= n; i++) {
++        const px = (i / n) * canvas.width;
++        ctx.beginPath();
++        ctx.moveTo(px, 0);
++        ctx.bezierCurveTo(cx, cy, cx, cy, px, canvas.height);
++        ctx.stroke();
++      }
++      const rows = 14;
++      for (let j = 0; j <= rows; j++) {
++        const py =
++          cy + (j / rows) * (canvas.height - cy) * 1.1 + (reduce ? 0 : Math.sin(t * 0.0006 + j) * 1.2);
++        ctx.beginPath();
++        ctx.moveTo(0, py);
++        ctx.lineTo(canvas.width, py);
++        ctx.globalAlpha = 0.5 * (1 - (j / rows) * 0.5);
++        ctx.stroke();
++        ctx.globalAlpha = 1;
++      }
++      if (!reduce) {
++        t += 16;
++        raf = requestAnimationFrame(draw);
++      }
++    };
++
++    const onResize = () => {
++      size();
++      if (reduce) draw();
++    };
++
++    size();
++    draw();
++    window.addEventListener("resize", onResize);
++    return () => {
++      window.removeEventListener("resize", onResize);
++      if (raf) cancelAnimationFrame(raf);
++    };
++  }, []);
++
++  return <canvas ref={canvasRef} className="pmfi-grid-bg" aria-hidden="true" />;
++}
++
++/* ------------------------------------------------------------------ *
++ * Spread scope (signature visual). The pairs below are ILLUSTRATIVE
++ * sample data — they are not wired to a live endpoint, and the panel
++ * is labelled accordingly.
++ * ------------------------------------------------------------------ */
++type SamplePair = {
++  name: string;
++  poly: number;
++  kalshi: number;
++  ps: string;
++  ks: string;
++};
++
++const SAMPLE_PAIRS: SamplePair[] = [
++  { name: "Fed cuts rates in March?", poly: 0.52, kalshi: 0.45, ps: "YES", ks: "NO" },
++  { name: "BTC above $120k by Q3?", poly: 0.61, kalshi: 0.36, ps: "YES", ks: "NO" },
++  { name: "Govt shutdown this month?", poly: 0.44, kalshi: 0.53, ps: "YES", ks: "NO" },
++  { name: "ETH ETF inflow record?", poly: 0.58, kalshi: 0.4, ps: "YES", ks: "NO" },
++  { name: "CPI prints below 3.0%?", poly: 0.49, kalshi: 0.48, ps: "YES", ks: "NO" },
++];
++
++function SpreadScope() {
++  const [index, setIndex] = useState(0);
++
++  useEffect(() => {
++    if (prefersReducedMotion()) return;
++    const id = window.setInterval(() => {
++      setIndex((i) => (i + 1) % SAMPLE_PAIRS.length);
++    }, 3600);
++    return () => window.clearInterval(id);
++  }, []);
++
++  const p = SAMPLE_PAIRS[index];
++  const total = p.poly + p.kalshi;
++  const edge = Math.max(0, 1 - total);
++  const yesPct = p.poly * 100;
++  const noPct = p.kalshi * 100;
++  const edgePct = edge * 100;
++
++  return (
++    <div className="scope" aria-label="Illustrative spread-capture visualization">
++      <div className="scope-head">
++        <span className="label">Spread_Scope</span>
++        <span className="live">◇ ILLUSTRATIVE</span>
++      </div>
++      <div className="scope-body">
++        {/* gauge column */}
++        <div className="gauge">
++          <div className="dollar-line">
++            <span>$1.00</span>
++          </div>
++          <div className="track">
++            <div className="seg edge-zone" style={{ top: "0%", height: `${edgePct}%` }}>
++              <span>
++                +{edgePct.toFixed(1)}¢
++                <br />
++                EDGE
++              </span>
++            </div>
++            <div className="seg leg-no" style={{ top: `${edgePct}%`, height: `${noPct}%` }}>
++              <span className="leg-l">NO</span>
++            </div>
++            <div
++              className="seg leg-yes"
++              style={{ top: `${edgePct + noPct}%`, height: `${yesPct}%` }}
++            >
++              <span className="leg-l">YES</span>
++            </div>
++          </div>
++        </div>
++
++        {/* readout column */}
++        <div className="readout">
++          <div className="pair-name">{p.name}</div>
++          <div className="venue">
++            <div className="top">
++              <span className="vn">POLYMARKET</span>
++              <span className="side yes">{p.ps}</span>
++            </div>
++            <div className="px">
++              {p.poly.toFixed(2)}
++              <small>per share</small>
++            </div>
++          </div>
++          <div className="venue">
++            <div className="top">
++              <span className="vn">KALSHI</span>
++              <span className="side no">{p.ks}</span>
++            </div>
++            <div className="px">
++              {p.kalshi.toFixed(2)}
++              <small>per share</small>
++            </div>
++          </div>
++          <div className="capture">
++            <span className="clab">Edge captured</span>
++            <span className="cval">+{edgePct.toFixed(1)}¢ / $1</span>
++          </div>
++          <span className="label" style={{ fontSize: "9px", letterSpacing: "0.14em" }}>
++            Sample pairs · not live data
++          </span>
++        </div>
++      </div>
++    </div>
++  );
++}
++
++/* ------------------------------------------------------------------ *
++ * Static content
++ * ------------------------------------------------------------------ */
++const FLOW_STEPS = [
+   {
+-    number: "1",
++    n: "01",
+     title: "Deposit USDC",
+-    text: "Deposit USDC into the vault.",
++    text: "Deposit USDC on Base. A vault report processes the request and mints pARB at the official price per share.",
+   },
+   {
+-    number: "2",
+-    title: "Receive vault shares",
+-    text: "Vault shares are minted based on the current vault price.",
++    n: "02",
++    title: "Hold pARB shares",
++    text: "Your pARB shares track the vault's price per share as captured spreads settle.",
+   },
+   {
+-    number: "3",
++    n: "03",
+     title: "Automated execution",
+-    text: "The vault buys both YES and NO when their combined cost is below $1 after fees.",
++    text: "The vault buys YES and NO whenever their combined cost is below $1 after fees.",
+   },
+   {
+-    number: "4",
+-    title: "Redeem USDC",
+-    text: "Redeem vault shares for USDC at the current vault price.",
++    n: "04",
++    title: "Redeem to USDC",
++    text: "Request redemption and pARB is priced to USDC at the official PPS. Requests are processed by report in FIFO order, subject to vault liquidity.",
+   },
+ ];
+ 
+-const manualProblems = [
++const MANUAL_PROBLEMS = [
+   "Decisions happen under pressure",
+   "Reaction time is slow",
+   "Arbitrage windows are missed",
+   "Positions are harder to manage",
+ ];
+ 
+-const vaultExecution = [
+-  "Monitors pricing conditions",
++const VAULT_EXECUTION = [
++  "Monitors pricing conditions continuously",
+   "Executes by predefined rules",
+   "Captures valid spread conditions",
+   "Packages execution into vault shares",
+ ];
+ 
++/* ------------------------------------------------------------------ *
++ * Page
++ * ------------------------------------------------------------------ */
+ export default function Home() {
+-  const { metrics, positions, offline } = useVaultActivity();
+-
+-  const openPairs =
+-    toNumber(metrics?.open_pairs) ??
+-    toNumber(metrics?.open_pair_count) ??
+-    toNumber(metrics?.open_position_count) ??
+-    toNumber(metrics?.open_positions_count) ??
+-    positions.length;
+-
+-  const metricCards = useMemo(
+-    () => [
+-      {
+-        label: "TVL",
+-        value: formatUsd(metrics?.total_assets_usdc ?? metrics?.tvl ?? metrics?.nav),
+-      },
+-      {
+-        label: "Expected APR",
+-        value: (
+-          <span className="block">
+-            <span>≈ 12%</span>
+-            <span className="mt-2 block font-mono text-[9px] uppercase tracking-[0.18em] text-primary/35 md:text-[10px]">
+-              (community rewards not included)
+-            </span>
+-          </span>
+-        ),
+-      },
+-      { label: "Open Pairs", value: Number.isFinite(openPairs) ? String(openPairs) : "—" },
+-    ],
+-    [metrics, openPairs],
+-  );
+-
+-  const recentPairs = positions.slice(0, 3);
++  const stats = useVaultStats();
+ 
+   return (
+-    <div className="relative min-h-screen w-full overflow-hidden bg-background text-foreground selection:bg-white/10">
+-      <div
+-        className="pointer-events-none absolute inset-0 z-0 opacity-40 mix-blend-overlay"
+-        style={{ backgroundImage: `url(${deepNavyTexture})`, backgroundSize: "cover" }}
+-      />
+-      <div className="pointer-events-none absolute inset-0 z-0 bg-grid-pattern opacity-[0.15]" />
+-
+-      <Nav />
+-
+-      <main className="relative z-10">
+-        <section className="flex min-h-[60vh] w-full items-center justify-center px-4 pb-6 pt-20 md:min-h-[64vh] md:pb-8">
+-          <div className="flex w-full max-w-7xl flex-col items-center gap-7">
+-            <div className="flex animate-in items-center justify-center gap-4 fade-in slide-in-from-bottom-12 duration-1000 ease-out md:gap-8">
+-              <div className="aspect-square w-[10vw] overflow-hidden rounded-full md:w-[12vw]">
+-                <img
+-                  src={pmfiLogo}
+-                  alt="PMFI Logo"
+-                  className="h-full w-full scale-110 object-cover"
+-                />
+-              </div>
+-              <h1 className="font-serif text-[12vw] leading-[0.85] tracking-tighter text-primary mix-blend-screen md:text-[15vw]">
+-                PMFI
++    <div className="pmfi-landing">
++      <WireGrid />
++      <div className="pmfi-glow" aria-hidden="true" />
++
++      {/* top bar */}
++      <header className="pm-header">
++        <div className="wrap bar">
++          <div className="brand">
++            <img className="brand-mark" src={pmfiLogo} alt="PMFI logo" />
++            <span className="brand-name">PMFI</span>
++            <span className="tag">Prediction&nbsp;Market&nbsp;Finance</span>
++          </div>
++          <nav className="top" aria-label="Primary">
++            <a className="txt" href="#products">
++              Products
++            </a>
++            <a className="txt" href="#how">
++              How&nbsp;it&nbsp;works
++            </a>
++            <a className="txt" href={LINKS.docs} target="_blank" rel="noopener noreferrer">
++              Docs
++            </a>
++            <a className="btn solid" href={LINKS.app} target="_blank" rel="noopener noreferrer">
++              Launch&nbsp;App&nbsp;↗
++            </a>
++          </nav>
++        </div>
++      </header>
++
++      <main>
++        {/* hero */}
++        <section className="hero">
++          <div className="wrap hero-grid">
++            <div>
++              <span className="eyebrow">Live beta · Base network</span>
++              <h1 className="display">
++                The DeFi layer
++                <br />
++                <span className="alt">
++                  for prediction
++                  <br />
++                  markets
++                </span>
+               </h1>
++              <p className="lede">
++                PMFI is the capital layer for prediction markets. Deposit USDC into pARBITRAGE for
++                automated cross-venue arbitrage, borrow or lend through OpLend, and access
++                executable opportunities through our x402 Spread Intelligence data endpoint.
++              </p>
++              <div className="cta-row">
++                <a className="btn solid" href={LINKS.app} target="_blank" rel="noopener noreferrer">
++                  Deposit&nbsp;USDC&nbsp;↗
++                </a>
++                <a className="btn" href="#products">
++                  See the products
++                </a>
++              </div>
++
++              <div className="stat-strip" aria-label="Live protocol stats">
++                <div className="stat">
++                  <div className="l label">
++                    Vault TVL{!stats.offline && <span className="pulse" aria-hidden="true" />}
++                  </div>
++                  <div className="v">{stats.tvl ?? "—"}</div>
++                </div>
++                <div className="stat">
++                  <div className="l label">Est. APR</div>
++                  <div className="v">
++                    {stats.apr ?? "—"}
++                    <span className="sub">{stats.apr ? "estimate" : "live in app"}</span>
++                  </div>
++                </div>
++                <div className="stat">
++                  <div className="l label">Open pairs</div>
++                  <div className="v">{stats.openPairs ?? "—"}</div>
++                </div>
++              </div>
+             </div>
+ 
+-            <p className="max-w-xl animate-in text-center text-lg tracking-wide text-primary/60 fade-in slide-in-from-bottom-8 duration-1000 delay-200 ease-out md:text-2xl">
+-              Automated vaults for prediction market arbitrage.
+-            </p>
++            <SpreadScope />
+           </div>
+         </section>
+ 
+-        <section className="w-full px-4 pb-16 md:pb-18">
+-          <div className="mx-auto max-w-6xl">
+-            <div className="mb-9 text-center">
+-              <h2 className="font-serif text-5xl leading-none tracking-[-0.04em] text-primary mix-blend-screen md:text-7xl">
+-                How the pArbitrage Vault Works
+-              </h2>
++        {/* how it works */}
++        <section className="block" id="how">
++          <div className="wrap">
++            <div className="sec-head">
++              <span className="eyebrow">Mechanism</span>
++              <h2 className="display">How spread capture works</h2>
++              <p>
++                Equivalent prediction markets often price the same outcome differently across
++                venues. When PMFI can pair YES + NO exposure for less than $1.00 after fees, the gap
++                is locked in at settlement.
++              </p>
+             </div>
+ 
+-            <div className="relative overflow-hidden rounded-lg border border-primary/10 bg-background/35 p-5 shadow-[0_30px_120px_rgba(0,0,0,0.35)] backdrop-blur-sm md:p-8">
+-              <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(255,255,255,0.08),transparent_48%)]" />
+-              <div className="pointer-events-none absolute inset-0 bg-grid-pattern opacity-[0.08]" />
+-
+-              <div className="relative grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr] md:items-stretch">
+-                {steps.map((step, index) => (
+-                  <div className="contents" key={step.number}>
+-                    <div className="group rounded-md border border-primary/10 bg-primary/[0.025] p-5 transition-all duration-300 hover:border-primary/25 hover:bg-primary/[0.04] md:p-6">
+-                      <div className="mb-10 flex items-center justify-between">
+-                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary font-mono text-sm text-primary-foreground">
+-                          {step.number}
+-                        </span>
+-                        <span className="h-1.5 w-1.5 rounded-full bg-primary/40 transition-colors group-hover:bg-primary/70" />
+-                      </div>
+-                      <h3 className="font-serif text-2xl leading-none tracking-[-0.03em] text-primary md:text-3xl">
+-                        {step.title}
+-                      </h3>
+-                      <p className="mt-4 text-sm leading-6 tracking-wide text-primary/50">
+-                        {step.text}
+-                      </p>
+-                    </div>
+-
+-                    {index < steps.length - 1 && (
+-                      <div className="hidden items-center justify-center px-1 font-mono text-xl text-primary/25 md:flex">
+-                        →
+-                      </div>
+-                    )}
+-                  </div>
+-                ))}
+-              </div>
++            <div className="flow">
++              {FLOW_STEPS.map((step, i) => (
++                <div className="step" key={step.n}>
++                  <span className="n">{step.n}</span>
++                  {i < FLOW_STEPS.length - 1 && <span className="arrow">→</span>}
++                  <h3>{step.title}</h3>
++                  <p>{step.text}</p>
++                </div>
++              ))}
++            </div>
+ 
+-              <div className="relative mt-5 rounded-md border border-primary/10 bg-primary/[0.025] px-5 py-6 md:mt-6 md:px-8">
+-                <h3 className="font-serif text-3xl leading-none tracking-[-0.03em] text-primary md:text-4xl">
+-                  Where the arbitrage comes from
+-                </h3>
+-                <p className="mt-4 max-w-3xl text-sm leading-7 tracking-wide text-primary/50 md:text-base">
+-                  Equivalent prediction markets can price the same outcome differently across venues. When PMFI can pair YES + NO exposure below $1 after fees, the vault can capture the spread at settlement.
+-                </p>
+-              </div>
++            <div className="source-note">
++              <h4>Where the edge comes from</h4>
++              <p>
++                A single outcome trades on Polymarket and Kalshi at the same time. Buy YES on one
++                venue and NO on the other for a combined 97¢, and at settlement exactly one pays out
++                $1 — the 3¢ gap is the captured edge, independent of who wins.
++              </p>
+             </div>
+           </div>
+         </section>
+ 
+-        <section className="w-full px-4 pb-16 md:pb-18">
+-          <div className="mx-auto max-w-6xl">
+-            <div className="mb-9 text-center">
+-              <h2 className="font-serif text-5xl leading-none tracking-[-0.04em] text-primary mix-blend-screen md:text-7xl">
+-                Why manual arbitrage is hard
+-              </h2>
+-              <p className="mx-auto mt-5 max-w-2xl text-sm leading-7 tracking-wide text-primary/50 md:text-base">
+-                Finding valid arbitrage requires pairing equivalent markets, calculating prices and fees, checking liquidity, and managing positions across venues before the spread disappears.
++        {/* products */}
++        <section className="block" id="products">
++          <div className="wrap">
++            <div className="sec-head">
++              <span className="eyebrow">Three ways in</span>
++              <h2 className="display">Built on the spread</h2>
++              <p>
++                One engine, three products — deposit and earn, borrow against allowlisted collateral,
++                or buy the signal feed.
+               </p>
+             </div>
+ 
+-            <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto_1fr] md:items-center">
+-              <div className="rounded-lg border border-primary/[0.07] bg-black/10 p-6 opacity-80 md:p-7">
+-                <p className="font-mono text-[10px] uppercase tracking-[0.28em] text-primary/30 md:text-xs">
+-                  Manual execution
++            <div className="products">
++              {/* vault */}
++              <article className="card vault">
++                <span className="tick" />
++                <span className="kicker">01 · Earn</span>
++                <h3>pArbitrage Vault</h3>
++                <p className="desc">
++                  A USDC-denominated vault that executes prediction-market arbitrage automatically —
++                  no monitoring, no manual trades. Deposit USDC and the engine captures spreads on
++                  your behalf.
+                 </p>
+-                <div className="mt-6 space-y-4">
+-                  {manualProblems.map((item) => (
+-                    <div className="flex gap-3 text-primary/45" key={item}>
+-                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/20" />
+-                      <p className="text-sm leading-6 tracking-wide">{item}</p>
++                <ul>
++                  <li>Auto-buys YES + NO under $1 after fees</li>
++                  <li>Returns accrue to the pARB price per share</li>
++                  <li>Non-custodial · Base · asynchronous deposit / redeem</li>
++                </ul>
++                <div className="artifact">
++                  <div className="yn-mini">
++                    <div>
++                      <div className="lbl">YES</div>
++                      <div className="val">0.52</div>
+                     </div>
+-                  ))}
++                    <div>
++                      <div className="lbl">NO</div>
++                      <div className="val">0.45</div>
++                    </div>
++                  </div>
++                  <div className="yn-sum">Σ 0.97 → +3.0¢ · illustrative</div>
+                 </div>
+-              </div>
+-
+-              <div className="hidden px-2 font-mono text-xs uppercase tracking-[0.22em] text-primary/25 md:block">
+-                Manual → Vault
+-              </div>
+-
+-              <div className="rounded-lg border border-primary/20 bg-primary/[0.035] p-6 shadow-[0_24px_90px_rgba(255,255,255,0.05)] md:p-7">
+-                <div className="flex items-center justify-between gap-4">
+-                  <p className="font-mono text-[10px] uppercase tracking-[0.28em] text-primary/45 md:text-xs">
+-                    PMFI vault execution
+-                  </p>
+-                  <span className="h-2 w-2 rounded-full bg-green-400" />
++                <div className="card-cta">
++                  <a href={LINKS.app} target="_blank" rel="noopener noreferrer">
++                    Open Vault →
++                  </a>
++                  <span className="badge">Live beta</span>
+                 </div>
+-                <div className="mt-6 space-y-4">
+-                  {vaultExecution.map((item) => (
+-                    <div className="flex gap-3 text-primary/65" key={item}>
+-                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/55" />
+-                      <p className="text-sm leading-6 tracking-wide">{item}</p>
+-                    </div>
+-                  ))}
++              </article>
++
++              {/* oplend */}
++              <article className="card lend">
++                <span className="tick" />
++                <span className="kicker">02 · Borrow</span>
++                <h3>OpLend</h3>
++                <p className="desc">
++                  Options-based lending against allowlisted token collateral. Borrow against approved
++                  assets through an options-structured position — without conventional oracle-based
++                  LTV liquidations.
++                </p>
++                <ul>
++                  <li>Borrow against allowlisted token collateral</li>
++                  <li>Options-structured positions</li>
++                  <li>No conventional oracle-LTV liquidations</li>
++                </ul>
++                <div className="artifact">
++                  <div className="spec-row">
++                    <span className="k">COLLATERAL</span>
++                    <span className="val">Allowlisted tokens</span>
++                  </div>
++                  <div className="spec-row">
++                    <span className="k">STRUCTURE</span>
++                    <span className="val">Options-based</span>
++                  </div>
++                  <div className="spec-row">
++                    <span className="k">LIQUIDATION</span>
++                    <span className="val">No oracle LTV</span>
++                  </div>
+                 </div>
+-              </div>
++                <div className="card-cta">
++                  <a href={LINKS.oplend} target="_blank" rel="noopener noreferrer">
++                    Open OpLend →
++                  </a>
++                  <span className="badge">Live</span>
++                </div>
++              </article>
++
++              {/* x402 */}
++              <article className="card x402">
++                <span className="tick" />
++                <span className="kicker">03 · Build</span>
++                <h3>x402 Spread Intelligence</h3>
++                <p className="desc">
++                  The signal feed behind the vault, exposed as a machine-payable endpoint. Agents
++                  pull ranked cross-market arbitrage opportunities — filter by edge, projected APR,
++                  deployable liquidity and projected profit — and pay per query in USDC. No accounts,
++                  no API keys.
++                </p>
++                <ul>
++                  <li>Filter by edge, APR, liquidity, profit</li>
++                  <li>0.05 USDC per query on Base via x402</li>
++                  <li>Callable by agents · discoverable via Bankr</li>
++                </ul>
++                <div className="artifact">
++                  <div className="http402">
++                    <span className="g">→</span> GET /api/x402/spread-intelligence
++                    <br />
++                    <b>402</b> Payment Required
++                    <br />
++                    <span className="g">←</span> X-PAYMENT: <b>0.05 USDC</b> · base
++                  </div>
++                </div>
++                <div className="card-cta">
++                  <a href={LINKS.docs} target="_blank" rel="noopener noreferrer">
++                    Read the API →
++                  </a>
++                  <span className="badge">For agents</span>
++                </div>
++              </article>
+             </div>
+           </div>
+         </section>
+ 
+-        <section className="w-full px-4 pb-14 md:pb-16">
+-          <div className="mx-auto max-w-6xl">
+-            <div className="rounded-lg border border-primary/10 bg-background/35 p-5 backdrop-blur-sm md:p-8">
+-              <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+-                <div>
+-                  <h2 className="font-serif text-5xl leading-none tracking-[-0.04em] text-primary mix-blend-screen md:text-7xl">
+-                    pArbitrage Vault Activity
+-                  </h2>
+-                  <p className="mt-4 text-sm leading-6 tracking-wide text-primary/45 md:text-base">
+-                    Live beta data. Performance is not guaranteed.
+-                  </p>
+-                </div>
+-
+-                {offline && (
+-                  <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-primary/25">
+-                    Activity temporarily unavailable
+-                  </p>
+-                )}
+-              </div>
+-
+-              <div className="mt-7 grid grid-cols-1 gap-3 md:grid-cols-3">
+-                {metricCards.map((metric) => (
+-                  <div
+-                    className="rounded-md border border-primary/10 bg-primary/[0.025] px-5 py-5"
+-                    key={metric.label}
+-                  >
+-                    <p className="font-mono text-[10px] uppercase tracking-[0.26em] text-primary/35 md:text-xs">
+-                      {metric.label}
+-                    </p>
+-                    <p className="mt-3 font-serif text-4xl leading-none tracking-[-0.04em] text-primary md:text-5xl">
+-                      {metric.value}
+-                    </p>
+-                  </div>
+-                ))}
+-              </div>
++        {/* manual vs vault */}
++        <section className="block">
++          <div className="wrap">
++            <div className="sec-head">
++              <span className="eyebrow">Why automate</span>
++              <h2 className="display">Manual arbitrage is hard</h2>
++              <p>
++                Valid arbitrage means pairing equivalent markets, pricing fees, checking liquidity
++                and managing positions across venues — all before the spread disappears. PMFI does it
++                by rule, in code.
++              </p>
++            </div>
+ 
+-              <div className="mt-8 flex items-center justify-between gap-4">
+-                <h3 className="font-serif text-3xl leading-none tracking-[-0.03em] text-primary md:text-4xl">
+-                  Recent captured pairs
+-                </h3>
+-                <a
+-                  href="https://app.pmfi.cc"
+-                  className="font-mono text-[10px] uppercase tracking-[0.22em] text-primary/45 transition-colors hover:text-primary md:text-xs"
+-                >
+-                  View all pairs →
+-                </a>
++            <div className="versus">
++              <div className="vbox weak">
++                <div className="vh">
++                  <span className="vt">Manual execution</span>
++                  <span className="dot r" />
++                </div>
++                <ul>
++                  {MANUAL_PROBLEMS.map((item) => (
++                    <li key={item}>{item}</li>
++                  ))}
++                </ul>
+               </div>
+-
+-              <div className="mt-4 divide-y divide-primary/10 border-y border-primary/10">
+-                {recentPairs.length > 0 ? (
+-                  recentPairs.map((position) => {
+-                    const shares =
+-                      position.shares ?? position.poly_shares ?? position.kalshi_contracts;
+-
+-                    return (
+-                      <div
+-                        className="py-4 md:py-5"
+-                        key={getPositionName(position)}
+-                      >
+-                        <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-center">
+-                          <div className="min-w-0">
+-                            <p className="truncate text-sm font-semibold tracking-[-0.01em] text-primary/75 md:text-base">
+-                              {getPositionName(position)}
+-                            </p>
+-
+-                            <div className="mt-3 grid gap-3 md:grid-cols-2">
+-                              <div className="rounded-md border border-primary/8 bg-primary/[0.025] px-4 py-3">
+-                                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-primary/35 md:text-xs">
+-                                  POLYMARKET {position.poly_side || "YES"}
+-                                </p>
+-                                <p className="mt-1 text-sm font-semibold text-primary/80 md:text-base">
+-                                  {formatAmount(shares)} shares
+-                                </p>
+-                                <p className="font-mono text-xs text-primary/40">
+-                                  @ {formatCents(position.poly_entry_price ?? position.poly_price)}
+-                                </p>
+-                              </div>
+-
+-                              <div className="rounded-md border border-primary/8 bg-primary/[0.025] px-4 py-3">
+-                                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-primary/35 md:text-xs">
+-                                  KALSHI {position.kalshi_side || "NO"}
+-                                </p>
+-                                <p className="mt-1 text-sm font-semibold text-primary/80 md:text-base">
+-                                  {formatAmount(shares)} shares
+-                                </p>
+-                                <p className="font-mono text-xs text-primary/40">
+-                                  @ {formatCents(position.kalshi_entry_price ?? position.kalshi_price)}
+-                                </p>
+-                              </div>
+-                            </div>
+-                          </div>
+-
+-                          <div className="text-left md:min-w-[96px] md:text-right">
+-                            <p className="font-mono text-base font-semibold uppercase tracking-[0.08em] text-green-400 md:text-lg">
+-                              {formatApr(position)}
+-                            </p>
+-                            <p className="mt-1 font-mono text-xs uppercase tracking-[0.1em] text-primary/30">
+-                              {getExpiry(position)}
+-                            </p>
+-                          </div>
+-                        </div>
+-                      </div>
+-                    );
+-                  })
+-                ) : (
+-                  <div className="py-5 text-primary/35">
+-                    <p className="font-mono text-xs uppercase tracking-[0.18em]">
+-                      Recent pairs will appear here when open positions are available.
+-                    </p>
+-                  </div>
+-                )}
++              <div className="vmid">MANUAL → VAULT</div>
++              <div className="vbox strong">
++                <div className="vh">
++                  <span className="vt">PMFI vault execution</span>
++                  <span className="dot g" />
++                </div>
++                <ul>
++                  {VAULT_EXECUTION.map((item) => (
++                    <li key={item}>{item}</li>
++                  ))}
++                </ul>
+               </div>
+             </div>
+           </div>
+         </section>
+ 
+-        <section className="w-full px-4 pb-12 md:pb-14">
+-          <div className="mx-auto max-w-4xl rounded-lg border border-primary/10 bg-primary/[0.02] p-5 md:p-6">
+-            <h2 className="font-serif text-3xl leading-none tracking-[-0.03em] text-primary md:text-4xl">
+-              Risk disclosure
++        {/* closing */}
++        <section className="block">
++          <div className="wrap closing">
++            <span className="eyebrow">Start now</span>
++            <h2 className="display">
++              Put the spread
++              <br />
++              to work
+             </h2>
+-            <p className="mt-4 text-sm leading-7 tracking-wide text-primary/50">
+-              PMFI is currently in beta. Vault performance is not guaranteed. Automated strategies
+-              may carry execution, settlement, smart contract, and operational risks. Audit is
+-              pending.
++            <p className="lede">
++              Deposit in minutes. The vault handles execution — you hold pARB shares that reprice as
++              spreads settle.
+             </p>
+-          </div>
+-        </section>
+-
+-        <section className="w-full px-4 pb-24 md:pb-28">
+-          <div className="mx-auto flex max-w-5xl flex-col items-center text-center">
+-            <h2 className="font-serif text-5xl leading-none tracking-[-0.04em] text-primary mix-blend-screen md:text-7xl">
+-              Explore the pArbitrage Vault
+-            </h2>
+-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+-              <a
+-                href="https://app.pmfi.cc"
+-                className="rounded-md border border-primary/35 px-10 py-4 font-sans text-sm uppercase tracking-[0.22em] text-primary/80 transition-all duration-300 hover:border-primary/60 hover:text-primary"
+-                data-testid="button-open-vault-app"
+-              >
+-                Open Vault App
++            <div className="cta-row">
++              <a className="btn solid" href={LINKS.app} target="_blank" rel="noopener noreferrer">
++                Launch App&nbsp;↗
+               </a>
+-              <a
+-                href="https://docs.pmfi.cc"
+-                className="rounded-md border border-primary/10 px-10 py-4 font-sans text-sm uppercase tracking-[0.22em] text-primary/45 transition-all duration-300 hover:border-primary/30 hover:text-primary/75"
+-                data-testid="button-read-docs"
+-              >
++              <a className="btn" href={LINKS.docs} target="_blank" rel="noopener noreferrer">
+                 Read Docs
+               </a>
+             </div>
++
++            <div className="risk" style={{ textAlign: "left" }}>
++              <span className="label">Risk disclosure</span>
++              <p>
++                PMFI is currently in beta. Vault performance is not guaranteed. Automated strategies
++                may carry execution, settlement, smart-contract and operational risks. Audit is
++                pending. Nothing here is financial advice.
++              </p>
++            </div>
+           </div>
+         </section>
+       </main>
++
++      {/* footer */}
++      <footer className="pm-footer">
++        <div className="wrap foot">
++          <div className="brand">
++            <img className="brand-mark" src={pmfiLogo} alt="PMFI logo" />
++            <span className="brand-name">PMFI</span>
++          </div>
++          <div className="links">
++            <a href={LINKS.app} target="_blank" rel="noopener noreferrer">
++              App
++            </a>
++            <a href={LINKS.oplend} target="_blank" rel="noopener noreferrer">
++              OpLend
++            </a>
++            <a href={LINKS.docs} target="_blank" rel="noopener noreferrer">
++              Docs
++            </a>
++            <a href={LINKS.discord} target="_blank" rel="noopener noreferrer">
++              Discord
++            </a>
++            <a href={LINKS.farcaster} target="_blank" rel="noopener noreferrer">
++              Farcaster
++            </a>
++            <a href={LINKS.x} target="_blank" rel="noopener noreferrer">
++              X
++            </a>
++          </div>
++          <div className="copy">PMFI · DeFi layer for prediction markets · Base</div>
++        </div>
++      </footer>
+     </div>
+   );
+ }
+-- 
+2.43.0
+
